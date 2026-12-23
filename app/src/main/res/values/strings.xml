@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">VELXID GAME</string>
+    <string name="watermark_text">VELXID</string>
+    <string name="subtitle_rdp_gaming">RDP CLIENT · ROBLOX &amp; MINECRAFT</string>
+
+    <string name="label_host_port">HOST / PORT</string>
+    <string name="hint_host_port">192.168.1.10:3389 / tcp://host:port</string>
+    <string name="label_username">USERNAME</string>
+    <string name="hint_username">Administrator</string>
+    <string name="label_password">PASSWORD</string>
+    <string name="hint_password">Kata sandi RDP</string>
+    <string name="label_preset">PRESET GAME</string>
+    <string name="label_resolution">RESOLUSI</string>
+    <string name="label_saved_profiles">PROFIL TERSIMPAN</string>
+
+    <string name="preset_minecraft">Minecraft</string>
+    <string name="preset_roblox">Roblox</string>
+    <string name="res_720p">720p</string>
+    <string name="res_1080p">1080p</string>
+    <string name="res_native">Native</string>
+
+    <string name="action_play">MAIN</string>
+    <string name="action_save_profile">SIMPAN</string>
+    <string name="empty_profiles">Belum ada profil tersimpan</string>
+
+    <string name="menu_sensitivity">Sensitivitas</string>
+    <string name="menu_edit_hud">Edit HUD</string>
+    <string name="menu_add_button">+ Tambah Tombol</string>
+    <string name="menu_switch_preset">Ganti Preset</string>
+    <string name="menu_keyboard">Keyboard</string>
+    <string name="menu_disconnect">Putus Koneksi</string>
+
+    <string name="hud_editor_save">SIMPAN</string>
+    <string name="hud_editor_reset">RESET</string>
+    <string name="hud_editor_delete">HAPUS</string>
+    <string name="hud_editor_add">+ TOMBOL</string>
+    <string name="hud_editor_size">Ukuran</string>
+    <string name="hud_editor_opacity">Opasitas</string>
+    <string name="hud_editor_global_opacity">Global</string>
+    <string name="hud_editor_hint">Sentuh &amp; geser tombol untuk memindah</string>
+
+    <string name="sens_title">SENSITIVITAS &amp; MODE KAMERA</string>
+    <string name="sens_sync_xy">Sinkron X / Y</string>
+    <string name="sens_x">Sensitivitas X</string>
+    <string name="sens_y">Sensitivitas Y</string>
+    <string name="sens_mode_free">Free Look</string>
+    <string name="sens_mode_roblox">Roblox RMB</string>
+    <string name="sens_mode_cursor">Kursor</string>
+
+    <string name="add_btn_title">TAMBAH TOMBOL VIRTUAL</string>
+    <string name="add_btn_label">LABEL TOMBOL</string>
+    <string name="add_btn_label_hint">E, F5, SHIFT, LMB, 1-9</string>
+    <string name="add_btn_action">AKSI MAPPING</string>
+    <string name="add_btn_mode">MODE SENTUH</string>
+    <string name="add_btn_confirm">TAMBAH</string>
+    <string name="add_btn_cancel">BATAL</string>
+
+    <string name="status_connecting">Menghubungkan…</string>
+    <string name="action_cancel">BATAL</string>
+    <string name="err_invalid_host">Host atau port tidak valid</string>
+    <string name="err_empty_user">Username wajib diisi</string>
+</resources>
