@@ -174,6 +174,13 @@ build_freerdp_for_abi() {
         -DWITH_OPENSLES=OFF \
         -DWITH_AAUDIO=OFF \
         -DWITH_VERBOSE_WINPR_ASSERT=OFF \
+        -DCHANNEL_REMDESK=OFF \
+        -DCHANNEL_REMDESK_CLIENT=OFF \
+        -DCHANNEL_URBDRC=OFF \
+        -DCHANNEL_PRINTER=OFF \
+        -DCHANNEL_SMARTCARD=OFF \
+        -DCHANNEL_SERIAL=OFF \
+        -DCHANNEL_PARALLEL=OFF \
         -DOPENSSL_ROOT_DIR="${prefix}" \
         -DOPENSSL_INCLUDE_DIR="${prefix}/include" \
         -DOPENSSL_SSL_LIBRARY="${prefix}/lib/libssl.a" \
