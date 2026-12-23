@@ -149,7 +149,9 @@ class NoVncWebController(
         return try {
             val uri = Uri.parse(rawUrl)
             val path = uri.path.orEmpty().lowercase()
-            val isNoVncPage = path.contains("vnc") || path.contains("novnc") || uri.getQueryParameter("path") != null
+            val isNoVncPage = path.isEmpty() || path == "/" ||
+                path.contains("vnc") || path.contains("novnc") ||
+                uri.getQueryParameter("path") != null
             if (!isNoVncPage) return rawUrl
 
             val builder = uri.buildUpon()
@@ -201,21 +203,34 @@ class NoVncWebController(
                 return document.body;
               }
 
+              var credSubmitted = false;
               function autoSubmitNoVnc(){
                 try {
                   var pass = '$escapedPass';
-                  var pIn = document.getElementById('noVNC_password_input');
-                  var pBtn = document.getElementById('noVNC_credentials_button');
-                  if (pass && pIn && pIn.offsetParent !== null && !pIn.value) {
-                    pIn.value = pass;
-                    if (pBtn) pBtn.click();
+                  var credDlg = document.getElementById('noVNC_credentials_dlg');
+                  var connDlg = document.getElementById('noVNC_connect_dlg');
+                  var isCredOpen = !!(credDlg && credDlg.classList && credDlg.classList.contains('noVNC_open'));
+                  var isConnOpen = !!(connDlg && connDlg.classList && connDlg.classList.contains('noVNC_open'));
+
+                  if (isCredOpen && pass && !credSubmitted) {
+                    var pIn = document.getElementById('noVNC_password_input');
+                    var pBtn = document.getElementById('noVNC_credentials_button');
+                    if (pIn && pBtn) {
+                      credSubmitted = true;
+                      pIn.value = pass;
+                      pBtn.click();
+                    }
+                    return;
                   }
-                  var cBtn = document.getElementById('noVNC_connect_button');
-                  if (cBtn && cBtn.offsetParent !== null) cBtn.click();
+                  if (isConnOpen && !isCredOpen) {
+                    var cBtn = document.getElementById('noVNC_connect_button');
+                    if (cBtn) cBtn.click();
+                  }
                 } catch(e){}
               }
-              setTimeout(autoSubmitNoVnc, 500);
-              setTimeout(autoSubmitNoVnc, 1500);
+              setTimeout(autoSubmitNoVnc, 600);
+              setTimeout(autoSubmitNoVnc, 1600);
+              setTimeout(autoSubmitNoVnc, 3000);
 
               function fireMouse(el, type, cx, cy, button, buttons, dx, dy){
                 var evt = new MouseEvent(type, {
