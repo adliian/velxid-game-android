@@ -12,21 +12,31 @@ set(ABI_PREBUILT_DIR "${FREERDP_PREBUILT_DIR}/${ANDROID_ABI}")
 set(ABI_INCLUDE_DIR "${ABI_PREBUILT_DIR}/include")
 set(ABI_LIB_DIR "${ABI_PREBUILT_DIR}/lib")
 
-if(NOT EXISTS "${ABI_LIB_DIR}/libfreerdp3.a")
-    message(FATAL_ERROR
-        "Prebuilt static FreeRDP 3 libraries not found for ABI '${ANDROID_ABI}' at '${ABI_LIB_DIR}'. "
-        "Run scripts/build_freerdp_android.sh first or pass -DFREERDP_PREBUILT_DIR=...")
+# Direct static archive paths (safe under android.toolchain.cmake CMAKE_FIND_ROOT_PATH_MODE_LIBRARY=ONLY)
+set(FREERDP_CLIENT_LIB "${ABI_LIB_DIR}/libfreerdp-client3.a")
+set(FREERDP_CORE_LIB   "${ABI_LIB_DIR}/libfreerdp3.a")
+set(WINPR_LIB          "${ABI_LIB_DIR}/libwinpr3.a")
+set(OPENSSL_SSL_LIB    "${ABI_LIB_DIR}/libssl.a")
+set(OPENSSL_CRYPTO_LIB "${ABI_LIB_DIR}/libcrypto.a")
+
+foreach(_req_lib
+    "${FREERDP_CLIENT_LIB}"
+    "${FREERDP_CORE_LIB}"
+    "${WINPR_LIB}"
+    "${OPENSSL_SSL_LIB}"
+    "${OPENSSL_CRYPTO_LIB}")
+    if(NOT EXISTS "${_req_lib}")
+        message(FATAL_ERROR
+            "Required prebuilt static library missing for ABI '${ANDROID_ABI}': ${_req_lib}. "
+            "Run scripts/build_freerdp_android.sh first or pass -DFREERDP_PREBUILT_DIR=...")
+    endif()
+endforeach()
+
+# Optional static libraries installed alongside FreeRDP 3 (e.g., winpr-tools3)
+set(WINPR_TOOLS_LIB "")
+if(EXISTS "${ABI_LIB_DIR}/libwinpr-tools3.a")
+    set(WINPR_TOOLS_LIB "${ABI_LIB_DIR}/libwinpr-tools3.a")
 endif()
-
-# Locate required static archives
-find_library(FREERDP_CLIENT_LIB NAMES freerdp-client3 PATHS "${ABI_LIB_DIR}" NO_DEFAULT_PATH REQUIRED)
-find_library(FREERDP_CORE_LIB   NAMES freerdp3        PATHS "${ABI_LIB_DIR}" NO_DEFAULT_PATH REQUIRED)
-find_library(WINPR_LIB          NAMES winpr3          PATHS "${ABI_LIB_DIR}" NO_DEFAULT_PATH REQUIRED)
-find_library(OPENSSL_SSL_LIB    NAMES ssl             PATHS "${ABI_LIB_DIR}" NO_DEFAULT_PATH REQUIRED)
-find_library(OPENSSL_CRYPTO_LIB NAMES crypto          PATHS "${ABI_LIB_DIR}" NO_DEFAULT_PATH REQUIRED)
-
-# Optional static libraries installed alongside FreeRDP 3 (e.g., winpr-tools3, zlib if static)
-find_library(WINPR_TOOLS_LIB NAMES winpr-tools3 PATHS "${ABI_LIB_DIR}" NO_DEFAULT_PATH)
 
 # Collect any additional FreeRDP 3 static plugin/channel archives if generated separately
 file(GLOB EXTRA_FREERDP_ARCHIVES

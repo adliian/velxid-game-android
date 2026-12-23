@@ -90,7 +90,7 @@ jobs:
           VELX_KEY_ALIAS: ${{ secrets.VELX_KEY_ALIAS }}
           VELX_KEY_PASSWORD: ${{ secrets.VELX_KEY_PASSWORD }}
         run: |
-          gradle assembleDebug assembleRelease --no-daemon --stacktrace
+          gradle assembleDebug assembleRelease --no-daemon
 
       - name: Stage APK outputs
         run: |

@@ -8,12 +8,15 @@
 #include <freerdp/channels/channels.h>
 #include <freerdp/channels/rdpgfx.h>
 #include <freerdp/client/channels.h>
+#include <freerdp/client/cmdline.h>
 #include <freerdp/codec/color.h>
+#include <freerdp/constants.h>
 #include <freerdp/error.h>
 #include <freerdp/gdi/gdi.h>
 #include <freerdp/gdi/gfx.h>
 #include <freerdp/input.h>
 #include <freerdp/settings.h>
+#include <winpr/handle.h>
 #include <winpr/synch.h>
 
 #define LOG_TAG "VELX_RDP"
