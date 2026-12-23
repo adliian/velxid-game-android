@@ -2,14 +2,19 @@
 <resources>
     <string name="app_name">VELXID GAME</string>
     <string name="watermark_text">VELXID</string>
-    <string name="subtitle_rdp_gaming">RDP CLIENT · ROBLOX &amp; MINECRAFT</string>
+    <string name="subtitle_rdp_gaming">RDP &amp; noVNC · ROBLOX &amp; MINECRAFT</string>
 
-    <string name="label_host_port">HOST / PORT</string>
-    <string name="hint_host_port">192.168.1.10:3389 / tcp://host:port</string>
+    <string name="label_protocol">JALUR KONEKSI</string>
+    <string name="proto_auto">Auto</string>
+    <string name="proto_rdp">RDP</string>
+    <string name="proto_novnc">noVNC</string>
+
+    <string name="label_host_port">HOST / PORT / LINK noVNC</string>
+    <string name="hint_host_port">ip:3389 / tcp://... / https://.../vnc.html</string>
     <string name="label_username">USERNAME</string>
-    <string name="hint_username">Administrator</string>
+    <string name="hint_username">Administrator (opsional utk noVNC)</string>
     <string name="label_password">PASSWORD</string>
-    <string name="hint_password">Kata sandi RDP</string>
+    <string name="hint_password">Kata sandi RDP / noVNC</string>
     <string name="label_preset">PRESET GAME</string>
     <string name="label_resolution">RESOLUSI</string>
     <string name="label_saved_profiles">PROFIL TERSIMPAN</string>
@@ -28,6 +33,8 @@
     <string name="menu_edit_hud">Edit HUD</string>
     <string name="menu_add_button">+ Tambah Tombol</string>
     <string name="menu_switch_preset">Ganti Preset</string>
+    <string name="menu_web_touch_on">Sentuh Langsung Web: OFF</string>
+    <string name="menu_web_touch_off">Sentuh Langsung Web: ON</string>
     <string name="menu_keyboard">Keyboard</string>
     <string name="menu_disconnect">Putus Koneksi</string>
 

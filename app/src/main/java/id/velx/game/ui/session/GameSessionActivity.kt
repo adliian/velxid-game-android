@@ -18,6 +18,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
+import android.webkit.WebView
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Button
@@ -41,38 +42,50 @@ import id.velx.game.model.HudControl
 import id.velx.game.model.KeyScancodeCatalog
 import id.velx.game.model.LookMode
 import id.velx.game.model.ResolutionOption
+import id.velx.game.model.ResolvedProtocol
 import id.velx.game.model.SensitivityConfig
 import id.velx.game.model.TriggerMode
 import id.velx.game.rdp.NativeRdpBridge
 import id.velx.game.ui.hud.HudOverlayView
+import id.velx.game.vnc.NoVncWebController
+import id.velx.game.vnc.VncRfbClient
 import java.util.Locale
 import java.util.UUID
 import kotlin.math.roundToInt
 
 /**
- * Screen 2 — Fullscreen Landscape Immersive RDP Gaming Session.
- * - Uncapped frame presentation directly via ANativeWindow + highest device refresh rate lock.
- * - Permanent touch pass-through "VELXID" watermark.
- * - Quick Menu: Sensitivity, Edit HUD, + Tambah Tombol, Switch Preset, Keyboard, Disconnect.
+ * Screen 2 — Fullscreen Landscape Immersive Gaming Session.
+ * Supports:
+ * - Native FreeRDP 3.x (3-tier compatibility: Gaming UDP/H.264 -> TCP/TLS -> Legacy RDP)
+ * - noVNC Web URLs (WebView + direct JS Canvas input bridge + optional Web touch pass-through)
+ * - Direct noVNC WebSocket (ws:// / wss://) and Raw VNC (vnc://) via pure-Kotlin RFB 3.8 client
  */
 class GameSessionActivity : AppCompatActivity(), SurfaceHolder.Callback, NativeRdpBridge.Callback {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private lateinit var store: LocalStore
-    private lateinit var rdpBridge: NativeRdpBridge
+
+    // Protocol backends (only one is instantiated per session for minimum memory footprint)
+    private var rdpBridge: NativeRdpBridge? = null
+    private var noVncWebController: NoVncWebController? = null
+    private var vncRfbClient: VncRfbClient? = null
 
     // Session parameters
-    private lateinit var host: String
-    private var port: Int = HostPortParser.DEFAULT_PORT
-    private lateinit var username: String
-    private lateinit var password: String
+    private var protocol: ResolvedProtocol = ResolvedProtocol.RDP
+    private var fullUrl: String = ""
+    private var host: String = ""
+    private var port: Int = HostPortParser.DEFAULT_RDP_PORT
+    private var username: String = ""
+    private var password: String = ""
     private var activePreset: GamePreset = GamePreset.MINECRAFT
     private var resolutionOption: ResolutionOption = ResolutionOption.HD_720P
     private var sensitivityConfig: SensitivityConfig = SensitivityConfig()
     private var maxRefreshRateHz: Float = 60f
+    private var webDirectTouchEnabled: Boolean = false
 
     // Views
     private lateinit var rdpSurfaceView: SurfaceView
+    private lateinit var noVncWebView: WebView
     private lateinit var hudOverlayView: HudOverlayView
     private lateinit var etKeyboardProxy: EditText
 
@@ -80,6 +93,7 @@ class GameSessionActivity : AppCompatActivity(), SurfaceHolder.Callback, NativeR
     private lateinit var panelQuickMenu: View
     private lateinit var tvQuickMenuHeader: TextView
     private lateinit var btnMenuSwitchPreset: Button
+    private lateinit var btnMenuWebTouch: Button
 
     private lateinit var panelSensitivity: View
     private lateinit var btnModeFreeLook: TextView
@@ -117,7 +131,7 @@ class GameSessionActivity : AppCompatActivity(), SurfaceHolder.Callback, NativeR
         store = LocalStore(this)
         parseIntentExtras()
         bindViews()
-        setupSurface()
+        setupBackend()
         setupHudAndInput()
         setupQuickMenu()
         setupSensitivityPanel()
@@ -125,7 +139,7 @@ class GameSessionActivity : AppCompatActivity(), SurfaceHolder.Callback, NativeR
         setupKeyboardProxy()
 
         loadPresetConfiguration(activePreset)
-        startRdpConnection()
+        startSessionConnection()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -138,17 +152,30 @@ class GameSessionActivity : AppCompatActivity(), SurfaceHolder.Callback, NativeR
     override fun onDestroy() {
         destroyed = true
         hudOverlayView.releaseAllInputs()
-        if (::rdpBridge.isInitialized) {
-            rdpBridge.setSurface(null)
-            rdpBridge.disconnect()
-            rdpBridge.destroy()
+        rdpBridge?.let {
+            it.setSurface(null)
+            it.disconnect()
+            it.destroy()
         }
+        rdpBridge = null
+
+        vncRfbClient?.let {
+            it.setSurface(null)
+            it.destroy()
+        }
+        vncRfbClient = null
+
+        noVncWebController?.destroy()
+        noVncWebController = null
+
         super.onDestroy()
     }
 
     private fun parseIntentExtras() {
+        protocol = ResolvedProtocol.fromId(intent.getStringExtra(EXTRA_PROTOCOL))
+        fullUrl = intent.getStringExtra(EXTRA_FULL_URL).orEmpty()
         host = intent.getStringExtra(EXTRA_HOST).orEmpty()
-        port = intent.getIntExtra(EXTRA_PORT, HostPortParser.DEFAULT_PORT)
+        port = intent.getIntExtra(EXTRA_PORT, HostPortParser.DEFAULT_RDP_PORT)
         username = intent.getStringExtra(EXTRA_USERNAME).orEmpty()
         password = intent.getStringExtra(EXTRA_PASSWORD).orEmpty()
         activePreset = GamePreset.fromId(intent.getStringExtra(EXTRA_PRESET))
@@ -157,6 +184,7 @@ class GameSessionActivity : AppCompatActivity(), SurfaceHolder.Callback, NativeR
 
     private fun bindViews() {
         rdpSurfaceView = findViewById(R.id.rdpSurfaceView)
+        noVncWebView = findViewById(R.id.noVncWebView)
         hudOverlayView = findViewById(R.id.hudOverlayView)
         etKeyboardProxy = findViewById(R.id.etKeyboardProxy)
 
@@ -164,6 +192,7 @@ class GameSessionActivity : AppCompatActivity(), SurfaceHolder.Callback, NativeR
         panelQuickMenu = findViewById(R.id.panelQuickMenu)
         tvQuickMenuHeader = findViewById(R.id.tvQuickMenuHeader)
         btnMenuSwitchPreset = findViewById(R.id.btnMenuSwitchPreset)
+        btnMenuWebTouch = findViewById(R.id.btnMenuWebTouch)
 
         panelSensitivity = findViewById(R.id.panelSensitivity)
         btnModeFreeLook = findViewById(R.id.btnModeFreeLook)
@@ -246,36 +275,95 @@ class GameSessionActivity : AppCompatActivity(), SurfaceHolder.Callback, NativeR
         controller.hide(WindowInsetsCompat.Type.systemBars())
     }
 
-    private fun setupSurface() {
-        val homeDir = filesDir.absolutePath
-        try {
-            android.system.Os.setenv("HOME", homeDir, true)
-            android.system.Os.setenv("XDG_CONFIG_HOME", homeDir, true)
-            android.system.Os.setenv("XDG_CACHE_HOME", cacheDir.absolutePath, true)
-            android.system.Os.setenv("TMPDIR", cacheDir.absolutePath, true)
-        } catch (_: Throwable) {
-            // Native layer also enforces setenv("HOME", homeDir, 1)
+    private fun setupBackend() {
+        when (protocol) {
+            ResolvedProtocol.RDP -> {
+                rdpSurfaceView.visibility = View.VISIBLE
+                noVncWebView.visibility = View.GONE
+                val homeDir = filesDir.absolutePath
+                try {
+                    android.system.Os.setenv("HOME", homeDir, true)
+                    android.system.Os.setenv("XDG_CONFIG_HOME", homeDir, true)
+                    android.system.Os.setenv("XDG_CACHE_HOME", cacheDir.absolutePath, true)
+                    android.system.Os.setenv("TMPDIR", cacheDir.absolutePath, true)
+                } catch (_: Throwable) {
+                }
+                rdpBridge = NativeRdpBridge(this, homeDir)
+                rdpSurfaceView.holder.addCallback(this)
+            }
+            ResolvedProtocol.NOVNC_WS, ResolvedProtocol.VNC_RAW -> {
+                rdpSurfaceView.visibility = View.VISIBLE
+                noVncWebView.visibility = View.GONE
+                vncRfbClient = VncRfbClient(this)
+                rdpSurfaceView.holder.addCallback(this)
+            }
+            ResolvedProtocol.NOVNC_WEB -> {
+                rdpSurfaceView.visibility = View.GONE
+                noVncWebView.visibility = View.VISIBLE
+                btnMenuWebTouch.visibility = View.VISIBLE
+                noVncWebController = NoVncWebController(noVncWebView, object : NoVncWebController.Callback {
+                    override fun onConnecting(detail: String) {
+                        onStateChanged(NativeRdpBridge.STATE_CONNECTING, detail)
+                    }
+
+                    override fun onReady() {
+                        onStateChanged(NativeRdpBridge.STATE_CONNECTED, "Terhubung")
+                    }
+
+                    override fun onError(message: String) {
+                        onStateChanged(NativeRdpBridge.STATE_ERROR, message)
+                    }
+                })
+            }
         }
-        rdpBridge = NativeRdpBridge(this, homeDir)
-        rdpSurfaceView.holder.addCallback(this)
+    }
+
+    private fun dispatchKey(scancode: Int, extended: Boolean, pressed: Boolean) {
+        rdpBridge?.sendKey(scancode, extended, pressed)
+        vncRfbClient?.sendKey(scancode, extended, pressed)
+        noVncWebController?.sendKey(scancode, extended, pressed)
+    }
+
+    private fun dispatchUnicode(codepoint: Int) {
+        rdpBridge?.sendUnicode(codepoint)
+        vncRfbClient?.sendUnicode(codepoint)
+        noVncWebController?.sendUnicode(codepoint)
+    }
+
+    private fun dispatchMouseAbsolute(x: Int, y: Int, flags: Int) {
+        rdpBridge?.sendMouseAbsolute(x, y, flags)
+        vncRfbClient?.sendMouseAbsolute(x, y, flags)
+        noVncWebController?.sendMouseAbsolute(x, y, flags)
+    }
+
+    private fun dispatchMouseRelative(dx: Float, dy: Float, buttonFlags: Int) {
+        rdpBridge?.sendMouseRelative(dx, dy, buttonFlags)
+        vncRfbClient?.sendMouseRelative(dx, dy, buttonFlags)
+        noVncWebController?.sendMouseRelative(dx, dy, buttonFlags)
+    }
+
+    private fun dispatchMouseWheel(delta: Int) {
+        rdpBridge?.sendMouseWheel(delta, horizontal = false)
+        vncRfbClient?.sendMouseWheel(delta)
+        noVncWebController?.sendMouseWheel(delta)
     }
 
     private fun setupHudAndInput() {
         hudOverlayView.inputListener = object : HudOverlayView.InputListener {
             override fun onKeyEvent(scancode: Int, extended: Boolean, pressed: Boolean) {
-                rdpBridge.sendKey(scancode, extended, pressed)
+                dispatchKey(scancode, extended, pressed)
             }
 
             override fun onMouseAbsolute(x: Int, y: Int, flags: Int) {
-                rdpBridge.sendMouseAbsolute(x, y, flags)
+                dispatchMouseAbsolute(x, y, flags)
             }
 
             override fun onMouseRelative(dx: Float, dy: Float, buttonFlags: Int) {
-                rdpBridge.sendMouseRelative(dx, dy, buttonFlags)
+                dispatchMouseRelative(dx, dy, buttonFlags)
             }
 
             override fun onMouseWheel(delta: Int) {
-                rdpBridge.sendMouseWheel(delta, horizontal = false)
+                dispatchMouseWheel(delta)
             }
         }
 
@@ -287,7 +375,7 @@ class GameSessionActivity : AppCompatActivity(), SurfaceHolder.Callback, NativeR
     }
 
     private fun setupQuickMenu() {
-        tvQuickMenuHeader.text = "$host:$port · ${maxRefreshRateHz.roundToInt()}Hz"
+        tvQuickMenuHeader.text = "[${protocol.badge}] $host:$port · ${maxRefreshRateHz.roundToInt()}Hz"
 
         btnQuickMenuTrigger.setOnClickListener {
             if (hudOverlayView.editMode) return@setOnClickListener
@@ -309,17 +397,28 @@ class GameSessionActivity : AppCompatActivity(), SurfaceHolder.Callback, NativeR
         findViewById<View>(R.id.btnMenuEditHud).setOnClickListener {
             panelQuickMenu.visibility = View.GONE
             panelSensitivity.visibility = View.GONE
+            if (webDirectTouchEnabled) {
+                setWebDirectTouch(false)
+            }
             enterHudEditor()
         }
 
         findViewById<View>(R.id.btnMenuAddButton).setOnClickListener {
             panelQuickMenu.visibility = View.GONE
+            if (webDirectTouchEnabled) {
+                setWebDirectTouch(false)
+            }
             showAddButtonDialog()
         }
 
         btnMenuSwitchPreset.setOnClickListener {
             val next = if (activePreset == GamePreset.MINECRAFT) GamePreset.ROBLOX else GamePreset.MINECRAFT
             loadPresetConfiguration(next)
+            panelQuickMenu.visibility = View.GONE
+        }
+
+        btnMenuWebTouch.setOnClickListener {
+            setWebDirectTouch(!webDirectTouchEnabled)
             panelQuickMenu.visibility = View.GONE
         }
 
@@ -334,6 +433,20 @@ class GameSessionActivity : AppCompatActivity(), SurfaceHolder.Callback, NativeR
 
         btnCancelConnect.setOnClickListener {
             disconnectAndFinish()
+        }
+    }
+
+    private fun setWebDirectTouch(enabled: Boolean) {
+        webDirectTouchEnabled = enabled
+        hudOverlayView.releaseAllInputs()
+        hudOverlayView.visibility = if (enabled) View.GONE else View.VISIBLE
+        btnMenuWebTouch.text = getString(
+            if (enabled) R.string.menu_web_touch_off else R.string.menu_web_touch_on
+        )
+        btnQuickMenuTrigger.text = if (enabled) {
+            "MENU · WEB"
+        } else {
+            "MENU · ${activePreset.shortLabel}"
         }
     }
 
@@ -417,7 +530,6 @@ class GameSessionActivity : AppCompatActivity(), SurfaceHolder.Callback, NativeR
         updatingSliderProgrammatically = false
     }
 
-    // Maps 0..49 -> 0.1f..5.0f in 0.1x increments
     private fun progressToSens(progress: Int): Float = ((progress + 1) / 10f).coerceIn(0.1f, 5.0f)
     private fun sensToProgress(sens: Float): Int = ((sens * 10f).roundToInt() - 1).coerceIn(0, 49)
 
@@ -446,7 +558,6 @@ class GameSessionActivity : AppCompatActivity(), SurfaceHolder.Callback, NativeR
         sbHudSize.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                 if (!fromUser || updatingSliderProgrammatically) return
-                // 0..132 -> 28dp..160dp
                 hudOverlayView.updateSelectedSize(28f + progress)
             }
 
@@ -457,7 +568,6 @@ class GameSessionActivity : AppCompatActivity(), SurfaceHolder.Callback, NativeR
         sbHudItemOpacity.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                 if (!fromUser || updatingSliderProgrammatically) return
-                // 0..85 -> 0.15..1.00
                 hudOverlayView.updateSelectedOpacity((15 + progress) / 100f)
             }
 
@@ -606,8 +716,8 @@ class GameSessionActivity : AppCompatActivity(), SurfaceHolder.Callback, NativeR
     private fun setupKeyboardProxy() {
         etKeyboardProxy.setOnEditorActionListener { _, actionId, _ ->
             if (actionId == EditorInfo.IME_ACTION_SEND || actionId == EditorInfo.IME_ACTION_DONE) {
-                rdpBridge.sendKey(KeyScancodeCatalog.SC_ENTER, false, true)
-                rdpBridge.sendKey(KeyScancodeCatalog.SC_ENTER, false, false)
+                dispatchKey(KeyScancodeCatalog.SC_ENTER, false, true)
+                dispatchKey(KeyScancodeCatalog.SC_ENTER, false, false)
                 hideSoftKeyboard()
                 true
             } else {
@@ -619,13 +729,13 @@ class GameSessionActivity : AppCompatActivity(), SurfaceHolder.Callback, NativeR
             if (event.action == KeyEvent.ACTION_DOWN) {
                 when (keyCode) {
                     KeyEvent.KEYCODE_DEL -> {
-                        rdpBridge.sendKey(KeyScancodeCatalog.SC_BACKSPACE, false, true)
-                        rdpBridge.sendKey(KeyScancodeCatalog.SC_BACKSPACE, false, false)
+                        dispatchKey(KeyScancodeCatalog.SC_BACKSPACE, false, true)
+                        dispatchKey(KeyScancodeCatalog.SC_BACKSPACE, false, false)
                         return@setOnKeyListener true
                     }
                     KeyEvent.KEYCODE_ENTER -> {
-                        rdpBridge.sendKey(KeyScancodeCatalog.SC_ENTER, false, true)
-                        rdpBridge.sendKey(KeyScancodeCatalog.SC_ENTER, false, false)
+                        dispatchKey(KeyScancodeCatalog.SC_ENTER, false, true)
+                        dispatchKey(KeyScancodeCatalog.SC_ENTER, false, false)
                         return@setOnKeyListener true
                     }
                 }
@@ -641,10 +751,10 @@ class GameSessionActivity : AppCompatActivity(), SurfaceHolder.Callback, NativeR
                 val text = s.toString()
                 for (ch in text) {
                     if (ch == '\n') {
-                        rdpBridge.sendKey(KeyScancodeCatalog.SC_ENTER, false, true)
-                        rdpBridge.sendKey(KeyScancodeCatalog.SC_ENTER, false, false)
+                        dispatchKey(KeyScancodeCatalog.SC_ENTER, false, true)
+                        dispatchKey(KeyScancodeCatalog.SC_ENTER, false, false)
                     } else {
-                        rdpBridge.sendUnicode(ch.code)
+                        dispatchUnicode(ch.code)
                     }
                 }
                 updatingKeyboardProxy = true
@@ -676,37 +786,56 @@ class GameSessionActivity : AppCompatActivity(), SurfaceHolder.Callback, NativeR
         hudOverlayView.setSensitivityConfig(sensitivityConfig)
 
         val other = if (preset == GamePreset.MINECRAFT) GamePreset.ROBLOX else GamePreset.MINECRAFT
-        btnQuickMenuTrigger.text = "MENU · ${preset.shortLabel}"
+        if (!webDirectTouchEnabled) {
+            btnQuickMenuTrigger.text = "MENU · ${preset.shortLabel}"
+        }
         btnMenuSwitchPreset.text = "Ganti Preset (${other.displayName})"
         syncSensitivityUi()
     }
 
-    private fun startRdpConnection() {
+    private fun startSessionConnection() {
         val dm = resources.displayMetrics
         val (targetW, targetH) = resolutionOption.resolveDimensions(dm.widthPixels, dm.heightPixels)
-        val (domain, user) = HostPortParser.splitDomainUser(username)
 
         hudOverlayView.setDesktopSize(targetW, targetH)
+        noVncWebController?.setDesktopSize(targetW, targetH)
+
         tvConnectionStateTitle.text = getString(R.string.status_connecting)
-        tvConnectionStateDetail.text = "$host:$port · ${targetW}×${targetH} · ${activePreset.displayName}"
         panelConnectionOverlay.visibility = View.VISIBLE
 
-        rdpBridge.connect(
-            host = host,
-            port = port,
-            username = user,
-            password = password,
-            domain = domain,
-            width = targetW,
-            height = targetH
-        )
+        when (protocol) {
+            ResolvedProtocol.RDP -> {
+                val (domain, user) = HostPortParser.splitDomainUser(username)
+                tvConnectionStateDetail.text = "$host:$port · ${targetW}×${targetH} · ${activePreset.displayName}"
+                rdpBridge?.connect(
+                    host = host,
+                    port = port,
+                    username = user,
+                    password = password,
+                    domain = domain,
+                    width = targetW,
+                    height = targetH
+                )
+            }
+            ResolvedProtocol.NOVNC_WEB -> {
+                tvConnectionStateDetail.text = "[noVNC] $fullUrl"
+                noVncWebController?.connect(fullUrl, password)
+            }
+            ResolvedProtocol.NOVNC_WS -> {
+                tvConnectionStateDetail.text = "[noVNC-WS] $fullUrl"
+                vncRfbClient?.connectWebSocket(fullUrl, password)
+            }
+            ResolvedProtocol.VNC_RAW -> {
+                tvConnectionStateDetail.text = "[VNC] $host:$port"
+                vncRfbClient?.connectRawTcp(host, port, password)
+            }
+        }
     }
 
     private fun disconnectAndFinish() {
         hudOverlayView.releaseAllInputs()
-        if (::rdpBridge.isInitialized) {
-            rdpBridge.disconnect()
-        }
+        rdpBridge?.disconnect()
+        vncRfbClient?.disconnect()
         finish()
     }
 
@@ -722,7 +851,8 @@ class GameSessionActivity : AppCompatActivity(), SurfaceHolder.Callback, NativeR
         val surface = holder.surface
         if (surface != null && surface.isValid) {
             applySurfaceFrameRate(surface)
-            rdpBridge.setSurface(surface)
+            rdpBridge?.setSurface(surface)
+            vncRfbClient?.setSurface(surface)
         }
     }
 
@@ -730,15 +860,17 @@ class GameSessionActivity : AppCompatActivity(), SurfaceHolder.Callback, NativeR
         val surface = holder.surface
         if (surface != null && surface.isValid) {
             applySurfaceFrameRate(surface)
-            rdpBridge.setSurface(surface)
+            rdpBridge?.setSurface(surface)
+            vncRfbClient?.setSurface(surface)
         }
     }
 
     override fun surfaceDestroyed(holder: SurfaceHolder) {
-        rdpBridge.setSurface(null)
+        rdpBridge?.setSurface(null)
+        vncRfbClient?.setSurface(null)
     }
 
-    // --- NativeRdpBridge.Callback (invoked from native worker thread) ---
+    // --- NativeRdpBridge.Callback ---
 
     override fun onStateChanged(stateCode: Int, message: String) {
         mainHandler.post {
@@ -746,6 +878,7 @@ class GameSessionActivity : AppCompatActivity(), SurfaceHolder.Callback, NativeR
             when (stateCode) {
                 NativeRdpBridge.STATE_CONNECTING -> {
                     tvConnectionStateTitle.text = getString(R.string.status_connecting)
+                    tvConnectionStateTitle.setTextColor(ContextCompat.getColor(this, R.color.text_primary))
                     tvConnectionStateDetail.text = message
                     panelConnectionOverlay.visibility = View.VISIBLE
                 }
@@ -772,10 +905,13 @@ class GameSessionActivity : AppCompatActivity(), SurfaceHolder.Callback, NativeR
         mainHandler.post {
             if (destroyed || isFinishing) return@post
             hudOverlayView.setDesktopSize(width, height)
+            noVncWebController?.setDesktopSize(width, height)
         }
     }
 
     companion object {
+        const val EXTRA_PROTOCOL = "extra_protocol"
+        const val EXTRA_FULL_URL = "extra_full_url"
         const val EXTRA_HOST = "extra_host"
         const val EXTRA_PORT = "extra_port"
         const val EXTRA_USERNAME = "extra_username"

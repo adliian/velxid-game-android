@@ -73,7 +73,63 @@
             android:orientation="vertical"
             android:padding="14dp">
 
-            <!-- Host / Port -->
+            <!-- Protocol Mode Selector -->
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:fontFamily="monospace"
+                android:text="@string/label_protocol"
+                android:textColor="@color/text_secondary"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="34dp"
+                android:layout_marginTop="6dp"
+                android:layout_marginBottom="12dp"
+                android:background="@drawable/bg_input_tactical"
+                android:orientation="horizontal"
+                android:padding="3dp">
+
+                <TextView
+                    android:id="@+id/btnProtoAuto"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_segment_item"
+                    android:fontFamily="monospace"
+                    android:gravity="center"
+                    android:text="@string/proto_auto"
+                    android:textSize="11sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/btnProtoRdp"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_segment_item"
+                    android:fontFamily="monospace"
+                    android:gravity="center"
+                    android:text="@string/proto_rdp"
+                    android:textSize="11sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/btnProtoNoVnc"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_segment_item"
+                    android:fontFamily="monospace"
+                    android:gravity="center"
+                    android:text="@string/proto_novnc"
+                    android:textSize="11sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <!-- Host / Port / noVNC URL -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"

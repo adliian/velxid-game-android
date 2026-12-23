@@ -2,6 +2,7 @@ package id.velx.game.data
 
 import android.content.Context
 import id.velx.game.model.ActionKind
+import id.velx.game.model.ConnectionMode
 import id.velx.game.model.ConnectionProfile
 import id.velx.game.model.ControlType
 import id.velx.game.model.DefaultHudPresets
@@ -10,6 +11,7 @@ import id.velx.game.model.HudControl
 import id.velx.game.model.HudLayoutConfig
 import id.velx.game.model.LookMode
 import id.velx.game.model.ResolutionOption
+import id.velx.game.model.ResolvedProtocol
 import id.velx.game.model.SensitivityConfig
 import id.velx.game.model.TriggerMode
 import org.json.JSONArray
@@ -35,12 +37,16 @@ class LocalStore(context: Context) {
                         ConnectionProfile(
                             id = o.optString("id"),
                             name = o.optString("name"),
+                            rawAddress = o.optString("rawAddress"),
                             host = o.optString("host"),
                             port = o.optInt("port", 3389),
                             username = o.optString("username"),
                             password = o.optString("password"),
                             preset = GamePreset.fromId(o.optString("preset")),
-                            resolution = ResolutionOption.fromId(o.optString("resolution"))
+                            resolution = ResolutionOption.fromId(o.optString("resolution")),
+                            mode = ConnectionMode.fromId(o.optString("mode")),
+                            resolvedProtocol = ResolvedProtocol.fromId(o.optString("resolvedProtocol")),
+                            fullUrl = o.optString("fullUrl")
                         )
                     )
                 }
@@ -53,7 +59,11 @@ class LocalStore(context: Context) {
     fun upsertProfile(profile: ConnectionProfile) {
         val current = getProfiles().toMutableList()
         val idx = current.indexOfFirst {
-            it.id == profile.id || (it.host.equals(profile.host, true) && it.port == profile.port && it.username == profile.username)
+            it.id == profile.id || (
+                it.resolvedProtocol == profile.resolvedProtocol &&
+                    it.endpointDisplay.equals(profile.endpointDisplay, ignoreCase = true) &&
+                    it.username == profile.username
+                )
         }
         if (idx >= 0) {
             current[idx] = profile.copy(id = current[idx].id)
@@ -75,12 +85,16 @@ class LocalStore(context: Context) {
                 JSONObject().apply {
                     put("id", p.id)
                     put("name", p.name)
+                    put("rawAddress", p.rawAddress)
                     put("host", p.host)
                     put("port", p.port)
                     put("username", p.username)
                     put("password", p.password)
                     put("preset", p.preset.id)
                     put("resolution", p.resolution.id)
+                    put("mode", p.mode.id)
+                    put("resolvedProtocol", p.resolvedProtocol.id)
+                    put("fullUrl", p.fullUrl)
                 }
             )
         }
@@ -89,13 +103,21 @@ class LocalStore(context: Context) {
 
     // --- Last Connect Form State ---
 
-    fun saveLastForm(hostInput: String, username: String, password: String, preset: GamePreset, resolution: ResolutionOption) {
+    fun saveLastForm(
+        hostInput: String,
+        username: String,
+        password: String,
+        preset: GamePreset,
+        resolution: ResolutionOption,
+        mode: ConnectionMode
+    ) {
         prefs.edit()
             .putString(KEY_LAST_HOST, hostInput)
             .putString(KEY_LAST_USER, username)
             .putString(KEY_LAST_PASS, password)
             .putString(KEY_LAST_PRESET, preset.id)
             .putString(KEY_LAST_RES, resolution.id)
+            .putString(KEY_LAST_MODE, mode.id)
             .apply()
     }
 
@@ -104,6 +126,7 @@ class LocalStore(context: Context) {
     fun loadLastPass(): String = prefs.getString(KEY_LAST_PASS, "") ?: ""
     fun loadLastPreset(): GamePreset = GamePreset.fromId(prefs.getString(KEY_LAST_PRESET, null))
     fun loadLastResolution(): ResolutionOption = ResolutionOption.fromId(prefs.getString(KEY_LAST_RES, null))
+    fun loadLastMode(): ConnectionMode = ConnectionMode.fromId(prefs.getString(KEY_LAST_MODE, null))
 
     // --- Per-Preset HUD Layouts ---
 
@@ -210,5 +233,6 @@ class LocalStore(context: Context) {
         private const val KEY_LAST_PASS = "last_pass"
         private const val KEY_LAST_PRESET = "last_preset"
         private const val KEY_LAST_RES = "last_res"
+        private const val KEY_LAST_MODE = "last_mode"
     }
 }

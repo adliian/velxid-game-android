@@ -17,11 +17,18 @@
         android:importantForAutofill="no"
         android:inputType="textVisiblePassword|textNoSuggestions" />
 
-    <!-- Direct ANativeWindow RDP render surface -->
+    <!-- Direct ANativeWindow RDP / RFB VNC render surface -->
     <SurfaceView
         android:id="@+id/rdpSurfaceView"
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
+
+    <!-- Hardware-accelerated WebView for HTTP/HTTPS noVNC URLs (shown only in noVNC Web mode) -->
+    <WebView
+        android:id="@+id/noVncWebView"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:visibility="gone" />
 
     <!-- Custom ultra-light Canvas HUD + camera drag + live Edit HUD view -->
     <id.velx.game.ui.hud.HudOverlayView
@@ -164,6 +171,20 @@
             android:textAllCaps="false"
             android:textColor="@color/text_primary"
             android:textSize="12sp" />
+
+        <Button
+            android:id="@+id/btnMenuWebTouch"
+            android:layout_width="match_parent"
+            android:layout_height="36dp"
+            android:layout_marginBottom="6dp"
+            android:background="@drawable/bg_btn_secondary"
+            android:fontFamily="monospace"
+            android:stateListAnimator="@null"
+            android:text="@string/menu_web_touch_on"
+            android:textAllCaps="false"
+            android:textColor="@color/text_primary"
+            android:textSize="11sp"
+            android:visibility="gone" />
 
         <Button
             android:id="@+id/btnMenuKeyboard"

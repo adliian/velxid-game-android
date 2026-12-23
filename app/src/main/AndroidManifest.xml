@@ -15,7 +15,8 @@
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher"
         android:supportsRtl="false"
-        android:theme="@style/Theme.VelxidGame">
+        android:theme="@style/Theme.VelxidGame"
+        android:usesCleartextTraffic="true">
 
         <activity
             android:name=".ui.connect.ConnectActivity"

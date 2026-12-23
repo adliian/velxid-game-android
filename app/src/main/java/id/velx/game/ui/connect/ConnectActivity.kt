@@ -17,6 +17,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import id.velx.game.R
 import id.velx.game.data.LocalStore
+import id.velx.game.model.ConnectionMode
 import id.velx.game.model.ConnectionProfile
 import id.velx.game.model.GamePreset
 import id.velx.game.model.HostPortParser
@@ -26,10 +27,16 @@ import kotlin.math.roundToInt
 
 /**
  * Screen 1 — Quick Connect (Tactical Dark, 100% offline).
+ * Supports ALL RDP types (NLA, TLS, Legacy, xrdp, ngrok, Playit, FRP, Tailscale)
+ * as well as noVNC Web URLs (http/https), noVNC WebSocket (ws/wss), and direct VNC (vnc://).
  */
 class ConnectActivity : AppCompatActivity() {
 
     private lateinit var store: LocalStore
+
+    private lateinit var btnProtoAuto: TextView
+    private lateinit var btnProtoRdp: TextView
+    private lateinit var btnProtoNoVnc: TextView
 
     private lateinit var etHostPort: EditText
     private lateinit var etUsername: EditText
@@ -50,6 +57,7 @@ class ConnectActivity : AppCompatActivity() {
     private lateinit var tvEmptyProfiles: TextView
     private lateinit var profilesContainer: LinearLayout
 
+    private var selectedMode: ConnectionMode = ConnectionMode.AUTO
     private var selectedPreset: GamePreset = GamePreset.MINECRAFT
     private var selectedResolution: ResolutionOption = ResolutionOption.HD_720P
     private var passwordVisible: Boolean = false
@@ -72,6 +80,10 @@ class ConnectActivity : AppCompatActivity() {
     }
 
     private fun bindViews() {
+        btnProtoAuto = findViewById(R.id.btnProtoAuto)
+        btnProtoRdp = findViewById(R.id.btnProtoRdp)
+        btnProtoNoVnc = findViewById(R.id.btnProtoNoVnc)
+
         etHostPort = findViewById(R.id.etHostPort)
         etUsername = findViewById(R.id.etUsername)
         etPassword = findViewById(R.id.etPassword)
@@ -93,6 +105,10 @@ class ConnectActivity : AppCompatActivity() {
     }
 
     private fun setupListeners() {
+        btnProtoAuto.setOnClickListener { selectMode(ConnectionMode.AUTO) }
+        btnProtoRdp.setOnClickListener { selectMode(ConnectionMode.RDP) }
+        btnProtoNoVnc.setOnClickListener { selectMode(ConnectionMode.NOVNC) }
+
         etHostPort.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
@@ -137,7 +153,8 @@ class ConnectActivity : AppCompatActivity() {
                 profile.username,
                 profile.password,
                 profile.preset,
-                profile.resolution
+                profile.resolution,
+                profile.mode
             )
             store.upsertProfile(profile)
             launchSession(profile)
@@ -145,6 +162,7 @@ class ConnectActivity : AppCompatActivity() {
     }
 
     private fun restoreLastFormState() {
+        selectMode(store.loadLastMode())
         etHostPort.setText(store.loadLastHost())
         etUsername.setText(store.loadLastUser())
         etPassword.setText(store.loadLastPass())
@@ -153,10 +171,23 @@ class ConnectActivity : AppCompatActivity() {
         updateParsedPreview(etHostPort.text.toString())
     }
 
+    private fun selectMode(mode: ConnectionMode) {
+        selectedMode = mode
+        applySegmentStyle(btnProtoAuto, mode == ConnectionMode.AUTO)
+        applySegmentStyle(btnProtoRdp, mode == ConnectionMode.RDP)
+        applySegmentStyle(btnProtoNoVnc, mode == ConnectionMode.NOVNC)
+        updateParsedPreview(etHostPort.text.toString())
+    }
+
     private fun updateParsedPreview(raw: String) {
-        val parsed = HostPortParser.parse(raw)
-        if (parsed != null && raw.trim() != parsed.display) {
-            tvParsedEndpoint.text = parsed.display
+        val parsed = HostPortParser.parse(raw, selectedMode)
+        if (parsed != null) {
+            val shortTarget = if (parsed.display.length > 26) {
+                parsed.display.take(23) + "…"
+            } else {
+                parsed.display
+            }
+            tvParsedEndpoint.text = "[${parsed.protocol.badge}] $shortTarget"
             tvParsedEndpoint.visibility = View.VISIBLE
         } else {
             tvParsedEndpoint.visibility = View.GONE
@@ -183,24 +214,24 @@ class ConnectActivity : AppCompatActivity() {
     }
 
     private fun buildProfileFromForm(): ConnectionProfile? {
-        val parsed = HostPortParser.parse(etHostPort.text.toString())
+        val raw = etHostPort.text.toString().trim()
+        val parsed = HostPortParser.parse(raw, selectedMode)
         if (parsed == null) {
             showError(getString(R.string.err_invalid_host))
             return null
         }
-        val username = etUsername.text.toString().trim()
-        if (username.isEmpty()) {
-            showError(getString(R.string.err_empty_user))
-            return null
-        }
         clearError()
         return ConnectionProfile(
+            rawAddress = raw,
             host = parsed.host,
             port = parsed.port,
-            username = username,
+            username = etUsername.text.toString().trim(),
             password = etPassword.text.toString(),
             preset = selectedPreset,
-            resolution = selectedResolution
+            resolution = selectedResolution,
+            mode = selectedMode,
+            resolvedProtocol = parsed.protocol,
+            fullUrl = parsed.fullUrl
         )
     }
 
@@ -224,10 +255,12 @@ class ConnectActivity : AppCompatActivity() {
             val btnDelete = row.findViewById<View>(R.id.btnProfileDelete)
 
             tvEndpoint.text = profile.displayTitle
-            tvMeta.text = "${profile.username} · ${profile.preset.displayName} · ${profile.resolution.label}"
+            val userPart = if (profile.username.isNotBlank()) "${profile.username} · " else ""
+            tvMeta.text = "[${profile.resolvedProtocol.badge}] $userPart${profile.preset.displayName} · ${profile.resolution.label}"
 
             clickArea.setOnClickListener {
-                etHostPort.setText(profile.endpointDisplay)
+                selectMode(profile.mode)
+                etHostPort.setText(profile.rawAddress.ifBlank { profile.endpointDisplay })
                 etUsername.setText(profile.username)
                 etPassword.setText(profile.password)
                 selectPreset(profile.preset)
@@ -237,11 +270,12 @@ class ConnectActivity : AppCompatActivity() {
 
             btnQuickPlay.setOnClickListener {
                 store.saveLastForm(
-                    profile.endpointDisplay,
+                    profile.rawAddress.ifBlank { profile.endpointDisplay },
                     profile.username,
                     profile.password,
                     profile.preset,
-                    profile.resolution
+                    profile.resolution,
+                    profile.mode
                 )
                 launchSession(profile)
             }
@@ -257,6 +291,8 @@ class ConnectActivity : AppCompatActivity() {
 
     private fun launchSession(profile: ConnectionProfile) {
         val intent = Intent(this, GameSessionActivity::class.java).apply {
+            putExtra(GameSessionActivity.EXTRA_PROTOCOL, profile.resolvedProtocol.id)
+            putExtra(GameSessionActivity.EXTRA_FULL_URL, profile.fullUrl)
             putExtra(GameSessionActivity.EXTRA_HOST, profile.host)
             putExtra(GameSessionActivity.EXTRA_PORT, profile.port)
             putExtra(GameSessionActivity.EXTRA_USERNAME, profile.username)

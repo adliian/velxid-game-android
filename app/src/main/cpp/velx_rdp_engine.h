@@ -75,8 +75,15 @@ public:
     void onChannelDisconnected(rdpContext* context, const ChannelDisconnectedEventArgs* args);
 
 private:
+    enum class RdpCompatTier : int32_t {
+        GAMING_UDP_H264 = 0,
+        COMPAT_TCP_TLS_RDP = 1,
+        LEGACY_MINIMAL_RDP = 2
+    };
+
     void runSessionLoop(ConnectConfig config);
-    void configureGamingSettings(rdpSettings* settings, const ConnectConfig& config);
+    void configureGamingSettings(rdpSettings* settings, const ConnectConfig& config, RdpCompatTier tier);
+    static bool shouldTryNextTier(uint32_t errCode);
     void presentFrameToSurface(rdpGdi* gdi);
     void updateWindowGeometryLocked(uint32_t width, uint32_t height);
 

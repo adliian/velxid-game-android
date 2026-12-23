@@ -242,7 +242,7 @@ void VelxRdpSession::updateWindowGeometryLocked(uint32_t width, uint32_t height)
     }
 }
 
-void VelxRdpSession::configureGamingSettings(rdpSettings* settings, const ConnectConfig& config) {
+void VelxRdpSession::configureGamingSettings(rdpSettings* settings, const ConnectConfig& config, RdpCompatTier tier) {
     // Target host & credentials
     freerdp_settings_set_string(settings, FreeRDP_ClientHostname, "VELXID");
     freerdp_settings_set_string(settings, FreeRDP_ServerHostname, config.host.c_str());
@@ -264,33 +264,41 @@ void VelxRdpSession::configureGamingSettings(rdpSettings* settings, const Connec
     freerdp_settings_set_uint32(settings, FreeRDP_DesktopHeight, alignedH);
     freerdp_settings_set_uint32(settings, FreeRDP_ColorDepth, 32);
 
-    // Permanent Gaming Mode: prioritize UDP Multitransport with automatic TCP fallback
-    // Works over LAN, Tailscale, FRP, ngrok, Playit (falls back to TCP cleanly if UDP blocked)
-    freerdp_settings_set_bool(settings, FreeRDP_SupportMultitransport, TRUE);
-    freerdp_settings_set_uint32(
-        settings,
-        FreeRDP_MultitransportFlags,
-        TRANSPORT_TYPE_UDP_FECR | TRANSPORT_TYPE_UDP_FECL | TRANSPORT_TYPE_UDP_PREFERRED
-    );
+    const bool hasCredentials = !config.username.empty();
+    const bool useUdp = (tier == RdpCompatTier::GAMING_UDP_H264);
+    const bool useGfx = (tier != RdpCompatTier::LEGACY_MINIMAL_RDP);
+
+    // Tier 1: UDP Multitransport + H.264/AVC420 + NLA/TLS/RDP
+    // Tier 2: Pure TCP + H.264/AVC420 + TLS/RDP (fixes xrdp, RDP Wrapper, non-NLA, strict tunnels)
+    // Tier 3: Legacy Standard RDP Security + Software GDI (fixes old Windows Server / VRDP / minimal xrdp)
+    freerdp_settings_set_bool(settings, FreeRDP_SupportMultitransport, useUdp ? TRUE : FALSE);
+    if (useUdp) {
+        freerdp_settings_set_uint32(
+            settings,
+            FreeRDP_MultitransportFlags,
+            TRANSPORT_TYPE_UDP_FECR | TRANSPORT_TYPE_UDP_FECL | TRANSPORT_TYPE_UDP_PREFERRED
+        );
+    } else {
+        freerdp_settings_set_uint32(settings, FreeRDP_MultitransportFlags, 0);
+    }
     freerdp_settings_set_bool(settings, FreeRDP_TcpKeepAlive, TRUE);
     freerdp_settings_set_uint32(settings, FreeRDP_TcpAckTimeout, 30000);
 
     // RDPGFX + Hardware H.264 / AVC420 pipeline (backed by libmediandk AMediaCodec)
-    // Explicitly prefer AVC420 over dual-stream AVC444 for lowest mobile decode latency.
-    freerdp_settings_set_bool(settings, FreeRDP_SupportDynamicChannels, TRUE);
-    freerdp_settings_set_bool(settings, FreeRDP_SupportGraphicsPipeline, TRUE);
-    freerdp_settings_set_bool(settings, FreeRDP_GfxH264, TRUE);
+    freerdp_settings_set_bool(settings, FreeRDP_SupportDynamicChannels, useGfx ? TRUE : FALSE);
+    freerdp_settings_set_bool(settings, FreeRDP_SupportGraphicsPipeline, useGfx ? TRUE : FALSE);
+    freerdp_settings_set_bool(settings, FreeRDP_GfxH264, useGfx ? TRUE : FALSE);
     freerdp_settings_set_bool(settings, FreeRDP_GfxAVC444, FALSE);
     freerdp_settings_set_bool(settings, FreeRDP_GfxAVC444v2, FALSE);
     freerdp_settings_set_bool(settings, FreeRDP_GfxThinClient, FALSE);
     freerdp_settings_set_bool(settings, FreeRDP_GfxSmallCache, FALSE);
     freerdp_settings_set_bool(settings, FreeRDP_GfxProgressive, FALSE);
-    freerdp_settings_set_bool(settings, FreeRDP_RemoteFxCodec, TRUE);
-    freerdp_settings_set_bool(settings, FreeRDP_NSCodec, TRUE);
+    freerdp_settings_set_bool(settings, FreeRDP_RemoteFxCodec, useGfx ? TRUE : FALSE);
+    freerdp_settings_set_bool(settings, FreeRDP_NSCodec, useGfx ? TRUE : FALSE);
     freerdp_settings_set_bool(settings, FreeRDP_FastPathOutput, TRUE);
     freerdp_settings_set_bool(settings, FreeRDP_FastPathInput, TRUE);
-    freerdp_settings_set_bool(settings, FreeRDP_FrameMarkerCommandEnabled, TRUE);
-    freerdp_settings_set_bool(settings, FreeRDP_SurfaceFrameMarkerEnabled, TRUE);
+    freerdp_settings_set_bool(settings, FreeRDP_FrameMarkerCommandEnabled, useGfx ? TRUE : FALSE);
+    freerdp_settings_set_bool(settings, FreeRDP_SurfaceFrameMarkerEnabled, useGfx ? TRUE : FALSE);
 
     // Let server capability negotiation populate FreeRDP_HasRelativeMouseEvent naturally.
     freerdp_settings_set_bool(settings, FreeRDP_HasExtendedMouseEvent, TRUE);
@@ -314,13 +322,31 @@ void VelxRdpSession::configureGamingSettings(rdpSettings* settings, const Connec
         PERF_DISABLE_CURSORSETTINGS
     );
 
-    // Security & auto-accept self-signed certificates
+    // Security & auto-accept self-signed certificates across all RDP server types
     freerdp_settings_set_bool(settings, FreeRDP_IgnoreCertificate, TRUE);
-    freerdp_settings_set_bool(settings, FreeRDP_NegotiateSecurityLayer, TRUE);
-    freerdp_settings_set_bool(settings, FreeRDP_NlaSecurity, TRUE);
-    freerdp_settings_set_bool(settings, FreeRDP_TlsSecurity, TRUE);
-    freerdp_settings_set_bool(settings, FreeRDP_RdpSecurity, TRUE);
-    freerdp_settings_set_bool(settings, FreeRDP_UseRdpSecurityLayer, FALSE);
+    switch (tier) {
+        case RdpCompatTier::GAMING_UDP_H264:
+            freerdp_settings_set_bool(settings, FreeRDP_NegotiateSecurityLayer, TRUE);
+            freerdp_settings_set_bool(settings, FreeRDP_NlaSecurity, hasCredentials ? TRUE : FALSE);
+            freerdp_settings_set_bool(settings, FreeRDP_TlsSecurity, TRUE);
+            freerdp_settings_set_bool(settings, FreeRDP_RdpSecurity, TRUE);
+            freerdp_settings_set_bool(settings, FreeRDP_UseRdpSecurityLayer, FALSE);
+            break;
+        case RdpCompatTier::COMPAT_TCP_TLS_RDP:
+            freerdp_settings_set_bool(settings, FreeRDP_NegotiateSecurityLayer, TRUE);
+            freerdp_settings_set_bool(settings, FreeRDP_NlaSecurity, FALSE);
+            freerdp_settings_set_bool(settings, FreeRDP_TlsSecurity, TRUE);
+            freerdp_settings_set_bool(settings, FreeRDP_RdpSecurity, TRUE);
+            freerdp_settings_set_bool(settings, FreeRDP_UseRdpSecurityLayer, FALSE);
+            break;
+        case RdpCompatTier::LEGACY_MINIMAL_RDP:
+            freerdp_settings_set_bool(settings, FreeRDP_NegotiateSecurityLayer, FALSE);
+            freerdp_settings_set_bool(settings, FreeRDP_NlaSecurity, FALSE);
+            freerdp_settings_set_bool(settings, FreeRDP_TlsSecurity, FALSE);
+            freerdp_settings_set_bool(settings, FreeRDP_RdpSecurity, TRUE);
+            freerdp_settings_set_bool(settings, FreeRDP_UseRdpSecurityLayer, TRUE);
+            break;
+    }
 
     // Disable unnecessary redirection overhead (drives, printers, smartcards, clipboard)
     freerdp_settings_set_bool(settings, FreeRDP_RedirectClipboard, FALSE);
@@ -331,10 +357,20 @@ void VelxRdpSession::configureGamingSettings(rdpSettings* settings, const Connec
     freerdp_settings_set_bool(settings, FreeRDP_AudioPlayback, FALSE);
     freerdp_settings_set_bool(settings, FreeRDP_AudioCapture, FALSE);
 
-    // Suppress automatic software cursor suppression issues
     freerdp_settings_set_bool(settings, FreeRDP_SoftwareGdi, TRUE);
     freerdp_settings_set_bool(settings, FreeRDP_AsyncUpdate, FALSE);
     freerdp_settings_set_bool(settings, FreeRDP_AsyncChannels, FALSE);
+}
+
+bool VelxRdpSession::shouldTryNextTier(uint32_t errCode) {
+    switch (errCode) {
+        case FREERDP_ERROR_DNS_NAME_NOT_FOUND:
+        case FREERDP_ERROR_CONNECT_FAILED:
+        case FREERDP_ERROR_CONNECT_CANCELLED:
+            return false;
+        default:
+            return true;
+    }
 }
 
 BOOL VelxRdpSession::onLoadChannels(freerdp* instance) {
@@ -509,54 +545,86 @@ void VelxRdpSession::presentFrameToSurface(rdpGdi* gdi) {
 }
 
 void VelxRdpSession::runSessionLoop(ConnectConfig config) {
-    notifyState(SessionState::CONNECTING, "Menghubungkan ke " + config.host + ":" + std::to_string(config.port));
+    const RdpCompatTier tiers[] = {
+        RdpCompatTier::GAMING_UDP_H264,
+        RdpCompatTier::COMPAT_TCP_TLS_RDP,
+        RdpCompatTier::LEGACY_MINIMAL_RDP
+    };
+    const char* tierLabels[] = {
+        "Gaming UDP/H.264",
+        "Kompatibel TCP/TLS (xrdp/Tunnel)",
+        "Legacy Standard RDP"
+    };
 
-    freerdp* instance = freerdp_new();
-    if (!instance) {
-        notifyState(SessionState::ERROR, "Gagal alokasi engine FreeRDP");
-        running_.store(false);
-        return;
-    }
+    freerdp* instance = nullptr;
+    UINT32 lastErrCode = FREERDP_ERROR_SUCCESS;
+    std::string lastErrMsg = "Gagal terhubung ke server RDP";
 
-    instance->ContextSize = sizeof(VelxRdpContext);
-    instance->LoadChannels = cbLoadChannels;
-    instance->PreConnect = cbPreConnect;
-    instance->PostConnect = cbPostConnect;
-    instance->PostDisconnect = cbPostDisconnect;
-    instance->VerifyCertificateEx = cbVerifyCertificateEx;
-    instance->VerifyChangedCertificateEx = cbVerifyChangedCertificateEx;
+    for (int t = 0; t < 3 && !stopRequested_.load(); ++t) {
+        notifyState(
+            SessionState::CONNECTING,
+            "Menghubungkan ke " + config.host + ":" + std::to_string(config.port) + " · " + tierLabels[t]
+        );
 
-    if (!freerdp_context_new(instance)) {
-        freerdp_free(instance);
-        notifyState(SessionState::ERROR, "Gagal inisialisasi konteks RDP");
-        running_.store(false);
-        return;
-    }
+        freerdp* candidate = freerdp_new();
+        if (!candidate) {
+            notifyState(SessionState::ERROR, "Gagal alokasi engine FreeRDP");
+            running_.store(false);
+            return;
+        }
 
-    auto* velxCtx = reinterpret_cast<VelxRdpContext*>(instance->context);
-    velxCtx->session = this;
+        candidate->ContextSize = sizeof(VelxRdpContext);
+        candidate->LoadChannels = cbLoadChannels;
+        candidate->PreConnect = cbPreConnect;
+        candidate->PostConnect = cbPostConnect;
+        candidate->PostDisconnect = cbPostDisconnect;
+        candidate->VerifyCertificateEx = cbVerifyCertificateEx;
+        candidate->VerifyChangedCertificateEx = cbVerifyChangedCertificateEx;
 
-    configureGamingSettings(instance->context->settings, config);
+        if (!freerdp_context_new(candidate)) {
+            freerdp_free(candidate);
+            notifyState(SessionState::ERROR, "Gagal inisialisasi konteks RDP");
+            running_.store(false);
+            return;
+        }
 
-    {
-        std::lock_guard<std::mutex> lock(inputMutex_);
-        instance_ = instance;
-    }
+        auto* velxCtx = reinterpret_cast<VelxRdpContext*>(candidate->context);
+        velxCtx->session = this;
 
-    if (!freerdp_connect(instance)) {
-        UINT32 errCode = freerdp_get_last_error(instance->context);
-        const char* errDesc = freerdp_get_last_error_string(errCode);
-        std::string msg = stopRequested_.load()
-            ? "Koneksi dibatalkan"
-            : (errDesc && errDesc[0] != '\0' ? std::string(errDesc) : "Gagal terhubung ke server RDP");
+        configureGamingSettings(candidate->context->settings, config, tiers[t]);
+
+        {
+            std::lock_guard<std::mutex> lock(inputMutex_);
+            instance_ = candidate;
+        }
+
+        if (freerdp_connect(candidate)) {
+            instance = candidate;
+            break;
+        }
+
+        lastErrCode = freerdp_get_last_error(candidate->context);
+        const char* errDesc = freerdp_get_last_error_string(lastErrCode);
+        lastErrMsg = (errDesc && errDesc[0] != '\0')
+            ? std::string(errDesc)
+            : "Gagal terhubung ke server RDP";
+
+        LOGW("RDP tier %d (%s) failed: 0x%08X (%s)", t, tierLabels[t], lastErrCode, lastErrMsg.c_str());
 
         {
             std::lock_guard<std::mutex> lock(inputMutex_);
             instance_ = nullptr;
         }
-        freerdp_context_free(instance);
-        freerdp_free(instance);
+        freerdp_context_free(candidate);
+        freerdp_free(candidate);
 
+        if (stopRequested_.load() || !shouldTryNextTier(lastErrCode)) {
+            break;
+        }
+    }
+
+    if (!instance) {
+        std::string msg = stopRequested_.load() ? "Koneksi dibatalkan" : lastErrMsg;
         notifyState(stopRequested_.load() ? SessionState::DISCONNECTED : SessionState::ERROR, msg);
         running_.store(false);
         return;
