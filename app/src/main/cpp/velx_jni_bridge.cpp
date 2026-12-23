@@ -4,7 +4,14 @@
 #include <jni.h>
 
 #include <atomic>
+#include <cstdlib>
+#include <mutex>
 #include <string>
+
+#include <freerdp/addin.h>
+#include <freerdp/channels/channels.h>
+#include <freerdp/client/channels.h>
+#include <winpr/ssl.h>
 
 // IMPORTANT NDK LINKER NOTE:
 // Do NOT define JNI_OnLoad here! Static linking with libwinpr3.a already exports JNI_OnLoad.
@@ -14,6 +21,17 @@
 namespace {
 
 std::atomic<JavaVM*> g_jvm{nullptr};
+std::mutex g_initMutex;
+bool g_freerdpInitialized = false;
+
+void ensureFreeRdpGlobalInit() {
+    std::lock_guard<std::mutex> lock(g_initMutex);
+    if (!g_freerdpInitialized) {
+        winpr_InitializeSSL(WINPR_SSL_INIT_DEFAULT);
+        freerdp_register_addin_provider(freerdp_channels_load_static_addin_entry, 0);
+        g_freerdpInitialized = true;
+    }
+}
 
 std::string jstringToStdString(JNIEnv* env, jstring jstr) {
     if (!jstr) return {};
@@ -36,13 +54,26 @@ JNIEXPORT jlong JNICALL
 Java_id_velx_game_rdp_NativeRdpBridge_nativeCreateSession(
     JNIEnv* env,
     jobject /*thiz*/,
-    jobject callback) {
+    jobject callback,
+    jstring homeDir) {
     JavaVM* vm = g_jvm.load();
     if (!vm) {
         if (env->GetJavaVM(&vm) == JNI_OK && vm) {
             g_jvm.store(vm);
         }
     }
+
+    // Android apps do not set POSIX HOME by default; FreeRDP 3 freerdp_settings_new()
+    // requires GetKnownPath(KNOWN_PATH_HOME) to succeed or freerdp_context_new() fails.
+    std::string homePath = jstringToStdString(env, homeDir);
+    if (!homePath.empty()) {
+        setenv("HOME", homePath.c_str(), 1);
+        setenv("XDG_CONFIG_HOME", homePath.c_str(), 1);
+        setenv("XDG_CACHE_HOME", homePath.c_str(), 1);
+        setenv("TMPDIR", homePath.c_str(), 1);
+    }
+
+    ensureFreeRdpGlobalInit();
 
     jobject callbackGlobal = callback ? env->NewGlobalRef(callback) : nullptr;
     auto* session = new velx::VelxRdpSession(g_jvm.load(), callbackGlobal);

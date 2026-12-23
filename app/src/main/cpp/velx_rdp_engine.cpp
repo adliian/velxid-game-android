@@ -244,6 +244,7 @@ void VelxRdpSession::updateWindowGeometryLocked(uint32_t width, uint32_t height)
 
 void VelxRdpSession::configureGamingSettings(rdpSettings* settings, const ConnectConfig& config) {
     // Target host & credentials
+    freerdp_settings_set_string(settings, FreeRDP_ClientHostname, "VELXID");
     freerdp_settings_set_string(settings, FreeRDP_ServerHostname, config.host.c_str());
     freerdp_settings_set_uint32(settings, FreeRDP_ServerPort, config.port);
     if (!config.username.empty()) {

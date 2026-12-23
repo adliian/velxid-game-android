@@ -247,7 +247,16 @@ class GameSessionActivity : AppCompatActivity(), SurfaceHolder.Callback, NativeR
     }
 
     private fun setupSurface() {
-        rdpBridge = NativeRdpBridge(this)
+        val homeDir = filesDir.absolutePath
+        try {
+            android.system.Os.setenv("HOME", homeDir, true)
+            android.system.Os.setenv("XDG_CONFIG_HOME", homeDir, true)
+            android.system.Os.setenv("XDG_CACHE_HOME", cacheDir.absolutePath, true)
+            android.system.Os.setenv("TMPDIR", cacheDir.absolutePath, true)
+        } catch (_: Throwable) {
+            // Native layer also enforces setenv("HOME", homeDir, 1)
+        }
+        rdpBridge = NativeRdpBridge(this, homeDir)
         rdpSurfaceView.holder.addCallback(this)
     }
 

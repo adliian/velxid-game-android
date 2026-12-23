@@ -5,7 +5,7 @@ import android.view.Surface
 /**
  * Direct JNI bridge to libvelx_rdp.so (FreeRDP 3.x + static OpenSSL + AMediaCodec).
  */
-class NativeRdpBridge(callback: Callback) {
+class NativeRdpBridge(callback: Callback, homeDir: String) {
 
     interface Callback {
         fun onStateChanged(stateCode: Int, message: String)
@@ -13,7 +13,7 @@ class NativeRdpBridge(callback: Callback) {
     }
 
     @Volatile
-    private var nativeHandle: Long = nativeCreateSession(callback)
+    private var nativeHandle: Long = nativeCreateSession(callback, homeDir)
 
     fun connect(
         host: String,
@@ -74,7 +74,7 @@ class NativeRdpBridge(callback: Callback) {
 
     // --- Native JNI Declarations (strictly 1:1 with velx_jni_bridge.cpp) ---
 
-    private external fun nativeCreateSession(callback: Callback): Long
+    private external fun nativeCreateSession(callback: Callback, homeDir: String): Long
 
     private external fun nativeConnect(
         handle: Long,
