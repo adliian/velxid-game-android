@@ -35,14 +35,17 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ninja-build perl pkg-config
 
-      - name: Set up Android SDK 35, NDK 27 & CMake 3.22.1
+      - name: Set up Android SDK
         uses: android-actions/setup-android@v3
-        with:
-          packages: |
-            platforms;android-35
-            build-tools;35.0.0
-            ndk;27.2.12479018
-            cmake;3.22.1
+
+      - name: Install Android SDK 35, NDK 27 & CMake 3.22.1
+        run: |
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager --install \
+            "platforms;android-${ANDROID_COMPILE_SDK}" \
+            "build-tools;35.0.0" \
+            "ndk;${ANDROID_NDK_VERSION}" \
+            "cmake;${ANDROID_CMAKE_VERSION}"
 
       - name: Restore cached prebuilt FreeRDP 3 + OpenSSL static libraries
         id: cache-freerdp
@@ -53,10 +56,10 @@ jobs:
 
       - name: Build static OpenSSL + FreeRDP 3 (arm64-v8a & armeabi-v7a)
         if: steps.cache-freerdp.outputs.cache-hit != 'true'
-        env:
-          ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/${{ env.ANDROID_NDK_VERSION }}
-          CMAKE_BIN: ${{ env.ANDROID_HOME }}/cmake/${{ env.ANDROID_CMAKE_VERSION }}/bin/cmake
         run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          export ANDROID_NDK_HOME="${SDK_ROOT}/ndk/${ANDROID_NDK_VERSION}"
+          export CMAKE_BIN="${SDK_ROOT}/cmake/${ANDROID_CMAKE_VERSION}/bin/cmake"
           chmod +x scripts/build_freerdp_android.sh
           ./scripts/build_freerdp_android.sh
 
