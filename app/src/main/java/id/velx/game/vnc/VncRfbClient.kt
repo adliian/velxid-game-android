@@ -26,7 +26,6 @@ import javax.crypto.spec.SecretKeySpec
 import javax.net.ssl.SSLContext
 import javax.net.ssl.TrustManager
 import javax.net.ssl.X509TrustManager
-import kotlin.math.trunc
 
 /**
  * Lightweight zero-dependency RFB 3.8 client supporting BOTH:
@@ -152,8 +151,8 @@ class VncRfbClient(private val callback: NativeRdpBridge.Callback) {
         if (!connected.get()) return
         residualDx += dx
         residualDy += dy
-        val stepX = trunc(residualDx).toInt()
-        val stepY = trunc(residualDy).toInt()
+        val stepX = residualDx.toInt()
+        val stepY = residualDy.toInt()
         residualDx -= stepX
         residualDy -= stepY
 
