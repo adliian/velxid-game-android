@@ -70,9 +70,16 @@ build_openssl_for_abi() {
     fi
 
     local ssl_target=""
+    local extra_ssl_flags=()
     case "${abi}" in
-        arm64-v8a)   ssl_target="android-arm64" ;;
-        armeabi-v7a) ssl_target="android-arm" ;;
+        arm64-v8a)
+            ssl_target="android-arm64"
+            ;;
+        armeabi-v7a)
+            ssl_target="android-arm"
+            # Avoid ARMv4 asm R_ARM_REL32 relocations against OPENSSL_armcap_P when linking into libvelx_rdp.so
+            extra_ssl_flags+=(no-asm)
+            ;;
         *)
             echo "ERROR: Unsupported ABI '${abi}'" >&2
             exit 1
@@ -89,6 +96,8 @@ build_openssl_for_abi() {
     PATH="${TOOLCHAIN_BIN}:${PATH}" \
         "${OPENSSL_SRC}/Configure" "${ssl_target}" \
         -D__ANDROID_API__="${ANDROID_API}" \
+        -fPIC \
+        ${extra_ssl_flags[@]+"${extra_ssl_flags[@]}"} \
         no-shared \
         no-tests \
         no-ui-console \
