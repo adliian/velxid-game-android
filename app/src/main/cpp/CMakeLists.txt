@@ -107,5 +107,6 @@ target_link_libraries(velx_rdp
 
 target_link_options(velx_rdp PRIVATE
     -Wl,-z,max-page-size=16384
-    -Wl,--exclude-libs,libssl.a,libcrypto.a
+    -Wl,--exclude-libs,libssl.a
+    -Wl,--exclude-libs,libcrypto.a
 )
