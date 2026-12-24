@@ -819,7 +819,7 @@ class GameSessionActivity : AppCompatActivity(), SurfaceHolder.Callback, NativeR
             }
             ResolvedProtocol.NOVNC_WEB -> {
                 tvConnectionStateDetail.text = "[noVNC] $fullUrl"
-                noVncWebController?.connect(fullUrl, password)
+                noVncWebController?.connect(fullUrl, password, targetW)
             }
             ResolvedProtocol.NOVNC_WS -> {
                 tvConnectionStateDetail.text = "[noVNC-WS] $fullUrl"

@@ -5,6 +5,7 @@ import android.graphics.Color
 import android.net.Uri
 import android.net.http.SslError
 import android.view.View
+import android.view.ViewTreeObserver
 import android.webkit.ConsoleMessage
 import android.webkit.SslErrorHandler
 import android.webkit.WebChromeClient
@@ -15,11 +16,15 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import id.velx.game.model.KeyScancodeCatalog
 import id.velx.game.rdp.NativeRdpBridge
+import kotlin.math.roundToInt
 
 /**
  * Hardware-accelerated Android WebView controller for noVNC HTTP/HTTPS web URLs
  * (supports Cloudflare Tunnel, Proxmox, Docker, Pterodactyl, websockify --web, self-signed HTTPS)
- * with a direct JS input bridge from HudOverlayView to the noVNC <canvas>.
+ * with:
+ * - Landscape-layout guard so noVNC never initializes in portrait while activity rotates
+ * - Automatic remote desktop resize (`resize=remote`) scaled to target gaming resolution (720p/1080p/Native)
+ * - Direct JS input bridge from HudOverlayView to the noVNC <canvas>
  */
 class NoVncWebController(
     private val webView: WebView,
@@ -33,13 +38,18 @@ class NoVncWebController(
     }
 
     private var activePassword: String = ""
+    private var targetCssWidth: Int = 1280
     private var desktopW = 1280
     private var desktopH = 720
     private var isDestroyed = false
+    private var loadStarted = false
+    private var layoutListener: ViewTreeObserver.OnGlobalLayoutListener? = null
 
     @SuppressLint("SetJavaScriptEnabled")
-    fun connect(rawUrl: String, password: String) {
+    fun connect(rawUrl: String, password: String, preferredWidth: Int = 1280) {
         activePassword = password
+        targetCssWidth = preferredWidth.coerceAtLeast(1024)
+        loadStarted = false
         val finalUrl = buildNoVncUrl(rawUrl, password)
         callback.onConnecting("Membuka noVNC · $rawUrl")
 
@@ -51,7 +61,7 @@ class NoVncWebController(
         settings.domStorageEnabled = true
         settings.databaseEnabled = true
         settings.useWideViewPort = true
-        settings.loadWithOverviewMode = true
+        settings.loadWithOverviewMode = false
         settings.setSupportZoom(false)
         settings.builtInZoomControls = false
         settings.displayZoomControls = false
@@ -65,6 +75,7 @@ class NoVncWebController(
         webView.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView?, url: String?) {
                 if (isDestroyed) return
+                applyViewportScaleForLandscape()
                 injectBridgeScript()
                 callback.onReady()
             }
@@ -88,7 +99,65 @@ class NoVncWebController(
             }
         }
 
-        webView.loadUrl(finalUrl)
+        // Wait until the WebView has settled into true landscape (width > height) before loading noVNC,
+        // preventing noVNC from requesting a portrait desktop size during portrait->landscape rotation.
+        val startLoad = {
+            if (!isDestroyed && !loadStarted) {
+                loadStarted = true
+                removeLayoutListener()
+                applyViewportScaleForLandscape()
+                webView.loadUrl(finalUrl)
+            }
+        }
+
+        if (webView.width > webView.height && webView.width > 0) {
+            startLoad()
+        } else {
+            val listener = ViewTreeObserver.OnGlobalLayoutListener {
+                if (webView.width > webView.height && webView.width > 0) {
+                    startLoad()
+                }
+            }
+            layoutListener = listener
+            webView.viewTreeObserver.addOnGlobalLayoutListener(listener)
+            // Safety fallback in case layout event already fired
+            webView.postDelayed({ startLoad() }, 450L)
+        }
+
+        // Keep noVNC synced if display cutouts or system bars alter viewport size
+        webView.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+            val newW = right - left
+            val newH = bottom - top
+            val oldW = oldRight - oldLeft
+            val oldH = oldBottom - oldTop
+            if (!isDestroyed && loadStarted && newW > newH && (newW != oldW || newH != oldH)) {
+                applyViewportScaleForLandscape()
+                webView.evaluateJavascript("window.__velx && window.__velx.forceResize();", null)
+            }
+        }
+    }
+
+    private fun applyViewportScaleForLandscape() {
+        val vw = webView.width
+        val vh = webView.height
+        if (vw <= 0 || vh <= 0 || vw < vh) return
+
+        // Map physical landscape width to desired logical CSS width (e.g. 1280px for 720p, 1920px for 1080p)
+        // so Minecraft/Roblox UI renders crisp and fills 100% of the landscape screen with zero sidebars.
+        val effectiveTargetW = minOf(targetCssWidth, maxOf(1280, vw))
+        val scalePercent = ((vw.toFloat() / effectiveTargetW.toFloat()) * 100f).roundToInt().coerceIn(50, 400)
+        webView.setInitialScale(scalePercent)
+    }
+
+    private fun removeLayoutListener() {
+        val l = layoutListener ?: return
+        layoutListener = null
+        try {
+            if (webView.viewTreeObserver.isAlive) {
+                webView.viewTreeObserver.removeOnGlobalLayoutListener(l)
+            }
+        } catch (_: Throwable) {
+        }
     }
 
     fun setDesktopSize(w: Int, h: Int) {
@@ -140,6 +209,7 @@ class NoVncWebController(
 
     fun destroy() {
         isDestroyed = true
+        removeLayoutListener()
         webView.stopLoading()
         webView.loadUrl("about:blank")
         webView.destroy()
@@ -158,8 +228,9 @@ class NoVncWebController(
             if (uri.getQueryParameter("autoconnect") == null) {
                 builder.appendQueryParameter("autoconnect", "1")
             }
+            // Prefer resize=remote so Xvnc/TigerVNC dynamically resizes desktop to full landscape
             if (uri.getQueryParameter("resize") == null) {
-                builder.appendQueryParameter("resize", "scale")
+                builder.appendQueryParameter("resize", "remote")
             }
             if (password.isNotEmpty() && uri.getQueryParameter("password") == null) {
                 builder.appendQueryParameter("password", password)
@@ -177,11 +248,33 @@ class NoVncWebController(
             .replace("\n", "")
         val script = """
             (function(){
-              if (window.__velx) return;
+              if (window.__velx) {
+                window.__velx.forceResize();
+                return;
+              }
+              try {
+                var vp = document.querySelector('meta[name="viewport"]');
+                if (!vp) {
+                  vp = document.createElement('meta');
+                  vp.name = 'viewport';
+                  document.head && document.head.appendChild(vp);
+                }
+                vp.content = 'width=$targetCssWidth, user-scalable=no';
+              } catch(e){}
+
               try {
                 var st = document.createElement('style');
-                st.textContent = '#noVNC_control_bar_anchor,#noVNC_control_bar{display:none!important;} body,html{background:#09090B!important;overflow:hidden!important;}';
+                st.textContent =
+                  '#noVNC_control_bar_anchor,#noVNC_control_bar{display:none!important;}' +
+                  'html,body,#noVNC_container,#noVNC_screen{background:#09090B!important;margin:0!important;padding:0!important;width:100vw!important;height:100vh!important;overflow:hidden!important;}' +
+                  '#noVNC_screen > div{background:#09090B!important;width:100%!important;height:100%!important;display:flex!important;align-items:center!important;justify-content:center!important;}';
                 document.head && document.head.appendChild(st);
+              } catch(e){}
+
+              try {
+                if (window.localStorage) {
+                  window.localStorage.setItem('resize', 'remote');
+                }
               } catch(e){}
 
               var vx = 0.5, vy = 0.5, btnMask = 0;
@@ -191,7 +284,7 @@ class NoVncWebController(
               var PTR_B3 = ${NativeRdpBridge.PTR_FLAGS_BUTTON3};
 
               function getCanvas(){
-                var c = document.querySelector('#noVNC_container canvas, #screen canvas, canvas');
+                var c = document.querySelector('#noVNC_container canvas, #noVNC_screen canvas, #screen canvas, canvas');
                 if (c) return c;
                 var frames = document.querySelectorAll('iframe');
                 for (var i = 0; i < frames.length; i++) {
@@ -201,6 +294,17 @@ class NoVncWebController(
                   } catch(e){}
                 }
                 return document.body;
+              }
+
+              function enforceLandscapeResize(){
+                try {
+                  var sel = document.getElementById('noVNC_setting_resize');
+                  if (sel && sel.value !== 'remote') {
+                    sel.value = 'remote';
+                    sel.dispatchEvent(new Event('change', { bubbles: true }));
+                  }
+                  window.dispatchEvent(new Event('resize'));
+                } catch(e){}
               }
 
               var credSubmitted = false;
@@ -228,9 +332,14 @@ class NoVncWebController(
                   }
                 } catch(e){}
               }
+
               setTimeout(autoSubmitNoVnc, 600);
               setTimeout(autoSubmitNoVnc, 1600);
               setTimeout(autoSubmitNoVnc, 3000);
+
+              setTimeout(enforceLandscapeResize, 500);
+              setTimeout(enforceLandscapeResize, 1500);
+              setTimeout(enforceLandscapeResize, 3000);
 
               function fireMouse(el, type, cx, cy, button, buttons, dx, dy){
                 var evt = new MouseEvent(type, {
@@ -266,6 +375,7 @@ class NoVncWebController(
               }
 
               window.__velx = {
+                forceResize: enforceLandscapeResize,
                 key: function(key, code, keyCode, pressed){
                   var el = getCanvas();
                   if (el && el.focus) el.focus();
